@@ -1,0 +1,1208 @@
+<?php
+session_start();
+if (empty($_SESSION['user_id'])) {
+  header('Location: /index.html');
+  exit;
+}
+require_once __DIR__ . '/private/php/conexao.php';
+
+// Definir fuso horário
+date_default_timezone_set('America/Sao_Paulo');
+
+$userId = (int) $_SESSION['user_id'];
+$propId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
+if ($propId <= 0) {
+  header('Location: ../../propriedadescad.php');
+  exit;
+}
+
+$stmt = $pdo->prepare('
+    SELECT 
+        p.ID_PROPRIEDADE, 
+        p.NOME_PROP, 
+        p.DESCRICAO_PROP, 
+        p.ENDERECO_PROP, 
+        p.IMAGEM_PROP, 
+        p.COD_USUARIO,
+        u.ID_USUARIO,
+        u.NOME_USU,
+        u.EMAIL_USU,
+        u.ENDERECO_USU,
+        u.IMAGEM_PERFIL
+    FROM tbpropriedade p
+    INNER JOIN TBUSUARIO u ON p.COD_USUARIO = u.ID_USUARIO
+    WHERE p.ID_PROPRIEDADE = :pid AND p.COD_USUARIO = :uid 
+    LIMIT 1
+');
+$stmt->execute(['pid' => $propId, 'uid' => $userId]);
+$dados = $stmt->fetch();
+
+if (!$dados) {
+  header('Location: ../../propriedadescad.php');
+  exit;
+}
+
+$prop = $dados;
+$usuario = $dados;
+
+// Buscar animais da propriedade
+$stmtAnimais = $pdo->prepare("
+    SELECT a.*, d.* 
+    FROM tbanimais a 
+    LEFT JOIN tbdatas d ON a.ID_ANIMAL = d.COD_ANIMAL 
+    WHERE a.COD_PROPRIEDADE = ?
+    ORDER BY a.IDENTIFICADOR_ANI
+");
+$stmtAnimais->execute([$propId]);
+$animais = $stmtAnimais->fetchAll();
+
+// Processar eventos reprodutivos
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (isset($_POST['registrar_evento'])) {
+        $animalId = (int) $_POST['animal_id'];
+        $tipoEvento = $_POST['tipo_evento'];
+        $dataEvento = $_POST['data_evento'];
+        $diagnostico = $_POST['diagnostico'] ?? null;
+        $lactacaoAborto = $_POST['lactacao_aborto'] ?? null;
+        
+        // Converter data para formato MySQL
+        $dataEvento = DateTime::createFromFormat('d/m/Y', $dataEvento);
+        if ($dataEvento) {
+            $dataEvento = $dataEvento->format('Y-m-d');
+            
+            try {
+                // Verificar se já existe registro para este animal
+                $stmtCheck = $pdo->prepare("SELECT * FROM tbdatas WHERE COD_ANIMAL = ?");
+                $stmtCheck->execute([$animalId]);
+                $existingData = $stmtCheck->fetch();
+                
+                if ($existingData) {
+                    // Atualizar registro existente
+                    if ($tipoEvento === 'PALPACAO') {
+                        $stmtUpdate = $pdo->prepare("
+                            UPDATE tbdatas 
+                            SET PALPACAO = ?, DIAGNOSTICO_PALPACAO = ?
+                            WHERE COD_ANIMAL = ?
+                        ");
+                        $stmtUpdate->execute([$dataEvento, $diagnostico, $animalId]);
+                    } elseif ($tipoEvento === 'ABORTO') {
+                        $stmtUpdate = $pdo->prepare("
+                            UPDATE tbdatas 
+                            SET ABORTO = ?, LACTACAO_ABORTO = ?
+                            WHERE COD_ANIMAL = ?
+                        ");
+                        $stmtUpdate->execute([$dataEvento, $lactacaoAborto, $animalId]);
+                    } else {
+                        $stmtUpdate = $pdo->prepare("
+                            UPDATE tbdatas 
+                            SET $tipoEvento = ? 
+                            WHERE COD_ANIMAL = ?
+                        ");
+                        $stmtUpdate->execute([$dataEvento, $animalId]);
+                    }
+                } else {
+                    // Inserir novo registro
+                    if ($tipoEvento === 'PALPACAO') {
+                        $stmtInsert = $pdo->prepare("
+                            INSERT INTO tbdatas (COD_ANIMAL, PALPACAO, DIAGNOSTICO_PALPACAO) 
+                            VALUES (?, ?, ?)
+                        ");
+                        $stmtInsert->execute([$animalId, $dataEvento, $diagnostico]);
+                    } elseif ($tipoEvento === 'ABORTO') {
+                        $stmtInsert = $pdo->prepare("
+                            INSERT INTO tbdatas (COD_ANIMAL, ABORTO, LACTACAO_ABORTO) 
+                            VALUES (?, ?, ?)
+                        ");
+                        $stmtInsert->execute([$animalId, $dataEvento, $lactacaoAborto]);
+                    } else {
+                        $stmtInsert = $pdo->prepare("
+                            INSERT INTO tbdatas (COD_ANIMAL, $tipoEvento) 
+                            VALUES (?, ?)
+                        ");
+                        $stmtInsert->execute([$animalId, $dataEvento]);
+                    }
+                }
+                
+                header("Location: cicloReprodutivo.php?id=$propId&sucesso=1");
+                exit;
+            } catch (PDOException $e) {
+                $erro = "Erro ao registrar evento: " . $e->getMessage();
+            }
+        }
+    }
+}
+
+function h($s)
+{
+  return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
+}
+
+function calcularProximoParto($dataCobertura) {
+    if (empty($dataCobertura)) return null;
+    $data = DateTime::createFromFormat('Y-m-d', $dataCobertura);
+    $data->add(new DateInterval('P282D')); // 282 dias de gestação
+    return $data->format('Y-m-d');
+}
+
+function calcularDiasPosParto($dataParto) {
+    if (empty($dataParto)) return null;
+    $hoje = new DateTime();
+    $dataPartoObj = DateTime::createFromFormat('Y-m-d', $dataParto);
+    return $hoje->diff($dataPartoObj)->days;
+}
+
+function calcularDiasPosCobertura($dataCobertura) {
+    if (empty($dataCobertura)) return null;
+    $hoje = new DateTime();
+    $dataCoberturaObj = DateTime::createFromFormat('Y-m-d', $dataCobertura);
+    return $hoje->diff($dataCoberturaObj)->days;
+}
+
+function calcularStatusAnimal($animalData) {
+    $hoje = new DateTime();
+    
+    // Se tem aborto recente
+    if (!empty($animalData['ABORTO'])) {
+        $dataAborto = DateTime::createFromFormat('Y-m-d', $animalData['ABORTO']);
+        $diasDesdeAborto = $hoje->diff($dataAborto)->days;
+        
+        if ($diasDesdeAborto <= 30) {
+            return [
+                'cor' => 'vermelho',
+                'status' => 'Aborto recente - Necessita atenção',
+                'posicao' => 0
+            ];
+        }
+    }
+    
+    // Se está prenha confirmada
+    if (!empty($animalData['PALPACAO']) && $animalData['DIAGNOSTICO_PALPACAO'] === 'POSITIVA') {
+        $dataPalpacao = DateTime::createFromFormat('Y-m-d', $animalData['PALPACAO']);
+        
+        // Se tem data de secagem
+        if (!empty($animalData['SECAGEM'])) {
+            $dataSecagem = DateTime::createFromFormat('Y-m-d', $animalData['SECAGEM']);
+            $diasDesdeSecagem = $hoje->diff($dataSecagem)->days;
+            
+            return [
+                'cor' => 'verde',
+                'status' => 'Prenha e seca',
+                'posicao' => calcularPosicaoPartoPrevisto($animalData['COBERTURA'])
+            ];
+        } else {
+            return [
+                'cor' => 'azul',
+                'status' => 'Prenha em lactação',
+                'posicao' => calcularPosicaoPartoPrevisto($animalData['COBERTURA'])
+            ];
+        }
+    }
+    
+    // Se foi coberta recentemente
+    if (!empty($animalData['COBERTURA'])) {
+        $diasDesdeCobertura = calcularDiasPosCobertura($animalData['COBERTURA']);
+        
+        if ($diasDesdeCobertura <= 60) {
+            return [
+                'cor' => 'amarelo',
+                'status' => 'Coberta - Aguardando diagnóstico',
+                'posicao' => calcularPosicaoPartoPrevisto($animalData['COBERTURA'])
+            ];
+        }
+    }
+    
+    // Se está vazia pós-parto
+    if (!empty($animalData['PARICAO'])) {
+        $diasDesdeParto = calcularDiasPosParto($animalData['PARICAO']);
+        
+        if ($diasDesdeParto > 30 && empty($animalData['COBERTURA'])) {
+            return [
+                'cor' => 'vermelho',
+                'status' => 'Vazia - Necessita atenção',
+                'posicao' => $diasDesdeParto
+            ];
+        }
+        
+        // Até 30 dias pós-parto (período voluntário)
+        if ($diasDesdeParto <= 30) {
+            return [
+                'cor' => 'cinza',
+                'status' => 'Período voluntário pós-parto',
+                'posicao' => $diasDesdeParto
+            ];
+        }
+    }
+    
+    return [
+        'cor' => 'cinza',
+        'status' => 'Sem histórico reprodutivo',
+        'posicao' => 0
+    ];
+}
+
+function calcularPosicaoPartoPrevisto($dataCobertura) {
+    if (empty($dataCobertura)) return 0;
+    
+    $hoje = new DateTime();
+    $dataPartoPrevisto = DateTime::createFromFormat('Y-m-d', calcularProximoParto($dataCobertura));
+    
+    if ($dataPartoPrevisto < $hoje) {
+        return 0; // Já deveria ter parido
+    }
+    
+    $diasParaParto = $hoje->diff($dataPartoPrevisto)->days;
+    return 365 - $diasParaParto;
+}
+
+function formatarDataBrasil($data) {
+    if (empty($data) || $data == '0000-00-00') return '';
+    return date('d/m/Y', strtotime($data));
+}
+?>
+<!DOCTYPE html>
+<html lang="pt-br">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
+    integrity="sha512-DTOQO9RWCH3ppGqcWaEA1BIZOC6xxalwEsw9c2QQeAIftl+Vegovlnee1c9QX4TctnWMn13TZye+giMm8e2LwA=="
+    crossorigin="anonymous" referrerpolicy="no-referrer" />
+  <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.1.3/css/bootstrap.min.css"
+    integrity="sha384-MCw98/SFnGE8fJT3GXwEOngsV7Zt27NXFoaoApmYm81iuXoPkFOJwJ8ERdknLPMO" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.0.0/css/all.min.css"
+    integrity="sha512-DxV+EoADOkOygM4IR9yXP8Sb2qwgidEmeqAEmDKIOfPRQZOWbXCzLC6vjbZyy0vPisbH2SyW27+ddLVCN+OMzQ=="
+    crossorigin="anonymous" referrerpolicy="no-referrer" />
+  <script src="https://code.jquery.com/jquery-3.3.1.min.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css" rel="stylesheet"
+    integrity="sha384-EVSTQN3/azprG1Anm3QDgpJLIm9Nao0Yz1ztcQTwFspd3yD65VohhpuuCOmLASjC" crossorigin="anonymous">
+  <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+
+  <link rel="stylesheet" type="text/css" href="private/css/menu.css">
+  <script defer src="private/js/menu.js"></script>
+
+  <title>Cownect - Ciclo Reprodutivo</title>
+  <style>
+    .roda-container {
+      position: relative;
+      width: 800px;
+      height: 800px;
+      margin: 0 auto;
+    }
+
+    .roda-externa {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: conic-gradient(
+        #ef4444 0deg 83deg,    /* Vermelho - Vazias */
+        #f59e0b 83deg 104deg,  /* Laranja - Transição */
+        #eab308 104deg 125deg, /* Amarelo - Cobertas */
+        #10b981 125deg 245deg, /* Verde - Prenhas secas */
+        #3b82f6 245deg 305deg, /* Azul - Prenhas lactação */
+        #6366f1 305deg 360deg  /* Roxo - Transição */
+      );
+      opacity: 0.3;
+    }
+
+    .roda-animais {
+      position: absolute;
+      width: 90%;
+      height: 90%;
+      top: 5%;
+      left: 5%;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.1);
+    }
+
+    .animal-ponto {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      cursor: pointer;
+      border: 3px solid white;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      transition: all 0.3s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      font-size: 10px;
+      color: white;
+    }
+
+    .animal-ponto:hover {
+      transform: translate(-50%, -50%) scale(1.4);
+      z-index: 100;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+
+    .cor-vermelho { background-color: #ef4444; }
+    .cor-amarelo { background-color: #eab308; }
+    .cor-azul { background-color: #3b82f6; }
+    .cor-verde { background-color: #10b981; }
+    .cor-cinza { background-color: #6b7280; }
+
+    .legenda-cores {
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      margin: 20px 0;
+      flex-wrap: wrap;
+    }
+
+    .item-legenda {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      padding: 5px 10px;
+      background: white;
+      border-radius: 20px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+
+    .cor-legenda {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 2px solid white;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+
+    .data-hoje {
+      position: absolute;
+      top: 50%;
+      right: -20px;
+      transform: translateY(-50%);
+      background: #4f46e5;
+      color: white;
+      padding: 10px 15px;
+      border-radius: 20px;
+      font-weight: bold;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      z-index: 50;
+      text-align: center;
+      min-width: 80px;
+    }
+
+    .seta-hoje {
+      position: absolute;
+      top: 50%;
+      right: 70px;
+      transform: translateY(-50%);
+      width: 40px;
+      height: 2px;
+      background: #4f46e5;
+    }
+
+    .seta-hoje::after {
+      content: '';
+      position: absolute;
+      right: -8px;
+      top: -4px;
+      width: 0;
+      height: 0;
+      border-left: 8px solid #4f46e5;
+      border-top: 4px solid transparent;
+      border-bottom: 4px solid transparent;
+    }
+
+    .modal-header {
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      color: white;
+      border-bottom: none;
+    }
+
+    .modal-header .close {
+      color: white;
+      opacity: 0.8;
+    }
+
+    .modal-header .close:hover {
+      opacity: 1;
+      color: white;
+    }
+
+    .calendar-container {
+      background: white;
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+      margin-top: 20px;
+    }
+
+    .fc-toolbar {
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      color: white;
+      padding: 15px;
+      border-radius: 8px 8px 0 0;
+      margin: -20px -20px 20px -20px;
+    }
+
+    .fc-toolbar-title {
+      color: white;
+      font-weight: 600;
+    }
+
+    .fc-button {
+      background-color: white !important;
+      color: #4f46e5 !important;
+      border: none !important;
+    }
+
+    .fc-button:hover {
+      background-color: #f8fafc !important;
+    }
+
+    .fc-button-active {
+      background-color: #4f46e5 !important;
+      color: white !important;
+    }
+
+    .animal-info-card {
+      transition: transform 0.3s ease;
+      border: none;
+      border-radius: 10px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      border-left: 4px solid;
+    }
+
+    .animal-info-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 8px rgba(0,0,0,0.15);
+    }
+
+    .border-vermelho { border-left-color: #ef4444; }
+    .border-amarelo { border-left-color: #eab308; }
+    .border-azul { border-left-color: #3b82f6; }
+    .border-verde { border-left-color: #10b981; }
+    .border-cinza { border-left-color: #6b7280; }
+
+    .status-badge {
+      font-size: 0.75rem;
+      padding: 0.25rem 0.5rem;
+      border-radius: 20px;
+      color: white;
+    }
+
+    .evento-timeline {
+      border-left: 3px solid #e5e7eb;
+      padding-left: 15px;
+      margin-left: 10px;
+    }
+
+    .evento-item {
+      position: relative;
+      padding: 8px 0;
+    }
+
+    .evento-item::before {
+      content: '';
+      position: absolute;
+      left: -18px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4f46e5;
+    }
+
+    .evento-paricao::before { background: #ef4444; }
+    .evento-cio::before { background: #f59e0b; }
+    .evento-cobertura::before { background: #eab308; }
+    .evento-palpacao::before { background: #10b981; }
+    .evento-secagem::before { background: #3b82f6; }
+    .evento-aborto::before { background: #dc2626; }
+
+    .form-group-dinamico {
+      display: none;
+    }
+
+    @media (max-width: 768px) {
+      .roda-container {
+        width: 100%;
+        height: 400px;
+      }
+      
+      .animal-ponto {
+        width: 18px;
+        height: 18px;
+        font-size: 8px;
+      }
+      
+      .legenda-cores {
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      
+      .data-hoje {
+        right: -10px;
+        padding: 5px 10px;
+        font-size: 12px;
+        min-width: 60px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <!-- Modal Registrar Evento -->
+  <div class="modal fade" id="modalRegistrarEvento" tabindex="-1" role="dialog" aria-labelledby="modalRegistrarEventoLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="modalRegistrarEventoLabel">
+            <i class="fas fa-plus-circle me-2"></i>Registrar Evento Reprodutivo
+          </h5>
+          <button type="button" class="close" data-dismiss="modal" aria-label="Fechar">
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+        <form method="POST" action="" id="formEvento">
+          <input type="hidden" name="registrar_evento" value="1">
+          <div class="modal-body">
+            <?php if (isset($erro) && isset($_POST['registrar_evento'])): ?>
+              <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                <?php echo h($erro); ?>
+                <button type="button" class="close" data-dismiss="alert" aria-label="Fechar">
+                  <span aria-hidden="true">&times;</span>
+                </button>
+              </div>
+            <?php endif; ?>
+
+            <div class="row">
+              <div class="col-md-6">
+                <div class="form-group">
+                  <label for="animalSelect"><i class="fas fa-cow me-2"></i>Animal *</label>
+                  <select class="form-control select2" id="animalSelect" name="animal_id" required>
+                    <option value="">Selecione um animal...</option>
+                    <?php foreach ($animais as $animal): ?>
+                      <option value="<?php echo h($animal['ID_ANIMAL']); ?>">
+                        <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - <?php echo h($animal['RACA_ANI']); ?>
+                      </option>
+                    <?php endforeach; ?>
+                  </select>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div class="form-group">
+                  <label for="tipoEvento"><i class="fas fa-calendar-check me-2"></i>Tipo de Evento *</label>
+                  <select class="form-control" id="tipoEvento" name="tipo_evento" required>
+                    <option value="">Selecione o tipo...</option>
+                    <option value="PARICAO">Parto</option>
+                    <option value="CIO_OBSERVADO">Cio Observado</option>
+                    <option value="COBERTURA">Cobertura/Inseminação</option>
+                    <option value="PALPACAO">Palpação</option>
+                    <option value="SECAGEM">Secagem</option>
+                    <option value="ABORTO">Aborto</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="col-md-6">
+                <div class="form-group">
+                  <label for="dataEvento"><i class="fas fa-calendar-day me-2"></i>Data do Evento *</label>
+                  <input type="text" class="form-control" id="dataEvento" name="data_evento" 
+                         placeholder="dd/mm/aaaa" required value="<?php echo date('d/m/Y'); ?>">
+                </div>
+              </div>
+              <div class="col-md-6">
+                <!-- Campo dinâmico para diagnóstico -->
+                <div class="form-group form-group-dinamico" id="grupo-diagnostico">
+                  <label for="diagnostico"><i class="fas fa-stethoscope me-2"></i>Diagnóstico da Palpação *</label>
+                  <select class="form-control" id="diagnostico" name="diagnostico">
+                    <option value="POSITIVA">Positiva (Prenha)</option>
+                    <option value="NEGATIVA">Negativa (Vazia)</option>
+                  </select>
+                </div>
+
+                <!-- Campo dinâmico para lactação no aborto -->
+                <div class="form-group form-group-dinamico" id="grupo-lactacao-aborto">
+                  <label for="lactacao_aborto"><i class="fas fa-tint me-2"></i>Lactação no Aborto *</label>
+                  <select class="form-control" id="lactacao_aborto" name="lactacao_aborto">
+                    <option value="COM_INICIO">Com início de lactação</option>
+                    <option value="SEM_INICIO">Sem início de lactação</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Preview do próximo evento -->
+            <div class="alert alert-info mt-3" id="preview-proximo-evento" style="display: none;">
+              <i class="fas fa-info-circle me-2"></i>
+              <span id="texto-proximo-evento"></span>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">
+              <i class="fas fa-times me-2"></i>Cancelar
+            </button>
+            <button type="submit" class="btn btn-primary">
+              <i class="fas fa-save me-2"></i>Registrar Evento
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <nav id="sidebar">
+    <div id="sidebar_content">
+      <div id="user">
+        <img src="public/imagens/madu.jpg" id="user_avatar" alt="Avatar">
+
+        <p id="user_infos">
+          <span class="item-description">
+            <?php echo h($prop['NOME_USU'] ?? ''); ?>
+          </span>
+          <span class="item-description">
+            <?php echo h($prop['EMAIL_USU'] ?? ''); ?>
+          </span>
+        </p>
+      </div>
+
+      <ul id="side_items">
+        <li class="side-item">
+          <a href="leite.php?id=<?php echo urlencode($propId); ?>">
+            <i class="fa-solid fa-bottle-droplet"></i>
+            <span class="item-description">
+              Leite
+            </span>
+          </a>
+        </li>
+
+        <li class="side-item">
+          <a href="GerenciamentoAnimais.php?id=<?php echo urlencode($propId); ?>">
+            <i class="fa-solid fa-cow"></i>
+            <span class="item-description">
+              Animais
+            </span>
+          </a>
+        </li>
+
+        <li class="side-item">
+          <a href="diarioPecuarista.php?id=<?php echo urlencode($propId); ?>">
+            <i class="fa-solid fa-pen-to-square"></i>
+            <span class="item-description">
+              Diário
+            </span>
+          </a>
+        </li>
+
+        <li class="side-item">
+          <a href="Manualusuario.php?id=<?php echo urlencode($propId); ?>">
+            <i class="fa-solid fa-book"></i>
+            <span class="item-description">
+              Manual
+            </span>
+          </a>
+        </li>
+
+        <li class="side-item active">
+          <a href="#">
+            <i class="fa-solid fa-calendar"></i>
+            <span class="item-description">
+              Ciclo Reprodutivo
+            </span>
+          </a>
+        </li>
+        <li class="side-item">
+          <a href="gerenciamentoPropriedades.php?id=<?php echo urlencode($propId); ?>">
+            <i class="bi bi-house-gear-fill"></i>
+            <span class="item-description">
+              Pagina Propriedade
+            </span>
+          </a>
+        </li>
+      </ul>
+
+      <button id="open_btn">
+        <i id="open_btn_icon" class="fa-solid fa-chevron-right"></i>
+      </button>
+    </div>
+
+    <div id="logout">
+      <button id="logout_btn" onclick="sairDoSistema()">
+        <i class="fa-solid fa-right-from-bracket"></i>
+        <span class="item-description">
+          Logout
+        </span>
+      </button>
+    </div>
+  </nav>
+
+  <main class="main-content">
+    <?php if (isset($_GET['sucesso']) && $_GET['sucesso'] == 1): ?>
+      <div class="alert alert-success alert-dismissible fade show" role="alert">
+        <i class="fas fa-check-circle me-2"></i>Evento registrado com sucesso! A Roda da Reprodução foi atualizada.
+        <button type="button" class="close" data-dismiss="alert" aria-label="Fechar">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
+    <?php endif; ?>
+
+    <div class="text-center mb-4">
+      <h1 class="titulo" style="text-align: center; font-weight: 640; font-size: 40px;">Ciclo Reprodutivo</h1>
+      <p class="text-muted">Roda da Reprodução - Controle visual do ciclo reprodutivo do rebanho</p>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+        <h3 class="mb-0"><i class="fas fa-sync-alt me-2"></i>Roda da Reprodução</h3>
+        <div>
+          <button type="button" class="btn btn-light" data-toggle="modal" data-target="#modalRegistrarEvento">
+            <i class="fas fa-plus me-2"></i>Registrar Evento
+          </button>
+        </div>
+      </div>
+      <div class="card-body">
+        <!-- Legenda de Cores -->
+        <div class="legenda-cores">
+          <div class="item-legenda">
+            <div class="cor-legenda cor-vermelho"></div>
+            <span>Vazia (Cuidado)</span>
+          </div>
+          <div class="item-legenda">
+            <div class="cor-legenda cor-amarelo"></div>
+            <span>Coberta (Atenção)</span>
+          </div>
+          <div class="item-legenda">
+            <div class="cor-legenda cor-azul"></div>
+            <span>Prenha em Lactação</span>
+          </div>
+          <div class="item-legenda">
+            <div class="cor-legenda cor-verde"></div>
+            <span>Prenha e Seca</span>
+          </div>
+          <div class="item-legenda">
+            <div class="cor-legenda cor-cinza"></div>
+            <span>Outros Status</span>
+          </div>
+        </div>
+
+        <!-- Roda da Reprodução -->
+        <div class="roda-container">
+          <div class="roda-externa"></div>
+          <div class="roda-animais" id="rodaAnimais">
+            <?php 
+            $animaisComStatus = [];
+            foreach ($animais as $animal): 
+                $status = calcularStatusAnimal($animal);
+                $animaisComStatus[] = [
+                    'animal' => $animal,
+                    'status' => $status
+                ];
+                
+                // Calcular posição na roda (em graus)
+                $angulo = ($status['posicao'] / 365) * 360;
+                $raio = 45; // porcentagem do raio (0-50)
+                
+                // Converter para coordenadas polares
+                $x = 50 + $raio * cos(deg2rad($angulo));
+                $y = 50 + $raio * sin(deg2rad($angulo));
+                
+                // Identificador reduzido para caber no ponto
+                $identificador = substr($animal['IDENTIFICADOR_ANI'], 0, 3);
+            ?>
+              <div class="animal-ponto cor-<?php echo $status['cor']; ?>" 
+                   style="left: <?php echo $x; ?>%; top: <?php echo $y; ?>%;"
+                   data-animal-id="<?php echo $animal['ID_ANIMAL']; ?>"
+                   data-toggle="tooltip" 
+                   data-placement="top"
+                   title="<?php echo h($animal['IDENTIFICADOR_ANI']); ?> - <?php echo $status['status']; ?>">
+                <?php echo $identificador; ?>
+              </div>
+            <?php endforeach; ?>
+          </div>
+          <div class="seta-hoje"></div>
+          <div class="data-hoje">
+            HOJE<br>
+            <?php echo date('d/m/Y'); ?>
+          </div>
+        </div>
+
+        <!-- Estatísticas Rápidas -->
+        <div class="row mt-4">
+          <div class="col-md-3">
+            <div class="card text-center bg-light">
+              <div class="card-body">
+                <h3 class="text-danger"><?php echo count(array_filter($animaisComStatus, fn($a) => $a['status']['cor'] === 'vermelho')); ?></h3>
+                <p class="mb-0">Vazias</p>
+              </div>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="card text-center bg-light">
+              <div class="card-body">
+                <h3 class="text-warning"><?php echo count(array_filter($animaisComStatus, fn($a) => $a['status']['cor'] === 'amarelo')); ?></h3>
+                <p class="mb-0">Cobertas</p>
+              </div>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="card text-center bg-light">
+              <div class="card-body">
+                <h3 class="text-primary"><?php echo count(array_filter($animaisComStatus, fn($a) => $a['status']['cor'] === 'azul')); ?></h3>
+                <p class="mb-0">Prenhas Lactação</p>
+              </div>
+            </div>
+          </div>
+          <div class="col-md-3">
+            <div class="card text-center bg-light">
+              <div class="card-body">
+                <h3 class="text-success"><?php echo count(array_filter($animaisComStatus, fn($a) => $a['status']['cor'] === 'verde')); ?></h3>
+                <p class="mb-0">Prenhas Secas</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Calendário de Eventos -->
+    <div class="card">
+      <div class="card-header bg-info text-white">
+        <h3 class="mb-0"><i class="fas fa-calendar-alt me-2"></i>Calendário de Eventos Reprodutivos</h3>
+      </div>
+      <div class="card-body">
+        <div class="calendar-container">
+          <div id="calendar"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Lista Detalhada de Animais -->
+    <div class="card mt-4">
+      <div class="card-header bg-secondary text-white">
+        <h3 class="mb-0"><i class="fas fa-list me-2"></i>Detalhes dos Animais</h3>
+      </div>
+      <div class="card-body">
+        <div class="row">
+          <?php foreach ($animaisComStatus as $item): 
+            $animal = $item['animal'];
+            $status = $item['status'];
+          ?>
+            <div class="col-lg-6 mb-3">
+              <div class="card animal-info-card border-<?php echo $status['cor']; ?>">
+                <div class="card-body">
+                  <div class="d-flex justify-content-between align-items-start mb-2">
+                    <h6 class="card-title mb-0">
+                      <i class="fas fa-cow me-2"></i><?php echo h($animal['IDENTIFICADOR_ANI']); ?>
+                    </h6>
+                    <span class="status-badge cor-<?php echo $status['cor']; ?>">
+                      <?php echo $status['status']; ?>
+                    </span>
+                  </div>
+                  
+                  <p class="card-text small text-muted mb-2">
+                    <strong>Raça:</strong> <?php echo h($animal['RACA_ANI']); ?> | 
+                    <strong>Período:</strong> <?php echo h($animal['PERIODO_ANI']); ?>
+                  </p>
+
+                  <!-- Timeline de Eventos -->
+                  <div class="evento-timeline mt-3">
+                    <?php if (!empty($animal['PARICAO'])): ?>
+                      <div class="evento-item evento-paricao">
+                        <small><strong>Parto:</strong> <?php echo formatarDataBrasil($animal['PARICAO']); ?></small>
+                        <?php 
+                          $diasParto = calcularDiasPosParto($animal['PARICAO']);
+                          if ($diasParto): ?>
+                            <br><small class="text-muted"><?php echo $diasParto; ?> dias</small>
+                        <?php endif; ?>
+                      </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($animal['CIO_OBSERVADO'])): ?>
+                      <div class="evento-item evento-cio">
+                        <small><strong>Cio Observado:</strong> <?php echo formatarDataBrasil($animal['CIO_OBSERVADO']); ?></small>
+                      </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($animal['COBERTURA'])): ?>
+                      <div class="evento-item evento-cobertura">
+                        <small><strong>Cobertura:</strong> <?php echo formatarDataBrasil($animal['COBERTURA']); ?></small>
+                        <?php 
+                          $diasCobertura = calcularDiasPosCobertura($animal['COBERTURA']);
+                          if ($diasCobertura): ?>
+                            <br><small class="text-muted"><?php echo $diasCobertura; ?> dias</small>
+                        <?php endif; ?>
+                      </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($animal['PALPACAO'])): ?>
+                      <div class="evento-item evento-palpacao">
+                        <small>
+                          <strong>Palpação:</strong> <?php echo formatarDataBrasil($animal['PALPACAO']); ?>
+                          (<?php echo $animal['DIAGNOSTICO_PALPACAO'] ?? 'N/A'; ?>)
+                        </small>
+                      </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($animal['SECAGEM'])): ?>
+                      <div class="evento-item evento-secagem">
+                        <small><strong>Secagem:</strong> <?php echo formatarDataBrasil($animal['SECAGEM']); ?></small>
+                      </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($animal['ABORTO'])): ?>
+                      <div class="evento-item evento-aborto">
+                        <small>
+                          <strong>Aborto:</strong> <?php echo formatarDataBrasil($animal['ABORTO']); ?>
+                          (<?php echo $animal['LACTACAO_ABORTO'] ?? 'N/A'; ?>)
+                        </small>
+                      </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($animal['COBERTURA']) && empty($animal['PALPACAO'])): ?>
+                      <div class="evento-item">
+                        <small class="text-warning">
+                          <i class="fas fa-clock me-1"></i>
+                          <strong>Próximo evento:</strong> Palpação em <?php echo (60 - calcularDiasPosCobertura($animal['COBERTURA'])); ?> dias
+                        </small>
+                      </div>
+                    <?php endif; ?>
+                  </div>
+                </div>
+              </div>
+            </div>
+          <?php endforeach; ?>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/popper.js/1.14.3/umd/popper.min.js"
+    integrity="sha384-ZMP7rVo3mIykV+2+9J3UJ46jBk0WLaUAdn689aCwoqbBJiSnjAK/l8WvCWPIPm49"
+    crossorigin="anonymous"></script>
+  <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.1.3/js/bootstrap.min.js"
+    integrity="sha384-ChfqqxuZUCnJSK3+MXmPNIyE6ZbWh2IMqE241rYiqJxyMiZ6OW/JmZQ5stwEULTy"
+    crossorigin="anonymous"></script>
+
+  <script>
+    function sairDoSistema() {
+      if (confirm('Tem certeza que deseja sair do sistema?')) {
+        window.location.href = 'logout.php';
+      }
+      return false;
+    }
+
+    $(document).ready(function() {
+      // Inicializar tooltips
+      $('[data-toggle="tooltip"]').tooltip();
+
+      // Inicializar Select2
+      $('.select2').select2({
+        placeholder: "Selecione um animal...",
+        width: '100%'
+      });
+
+      // Inicializar datepicker para data do evento
+      $('#dataEvento').inputmask('datetime', {
+        inputFormat: 'dd/mm/yyyy',
+        placeholder: 'dd/mm/aaaa'
+      });
+
+      // Mostrar/ocultar campos dinâmicos baseados no tipo de evento
+      $('#tipoEvento').on('change', function() {
+        const tipoEvento = $(this).val();
+        
+        // Ocultar todos os grupos dinâmicos
+        $('.form-group-dinamico').hide().find('select').prop('required', false);
+        
+        // Mostrar grupo apropriado
+        if (tipoEvento === 'PALPACAO') {
+          $('#grupo-diagnostico').show().find('select').prop('required', true);
+        } else if (tipoEvento === 'ABORTO') {
+          $('#grupo-lactacao-aborto').show().find('select').prop('required', true);
+        }
+        
+        // Atualizar preview do próximo evento
+        atualizarPreviewProximoEvento(tipoEvento);
+      });
+
+      function atualizarPreviewProximoEvento(tipoEvento) {
+        const preview = $('#preview-proximo-evento');
+        const texto = $('#texto-proximo-evento');
+        
+        switch(tipoEvento) {
+          case 'COBERTURA':
+            preview.show();
+            texto.html('Após a cobertura, agende a palpação para 40-60 dias depois para confirmar a prenhez.');
+            break;
+          case 'PALPACAO':
+            preview.show();
+            texto.html('Se positiva, programe a secagem para 60 dias antes do parto previsto. Se negativa, observe o retorno ao cio.');
+            break;
+          case 'PARICAO':
+            preview.show();
+            texto.html('Observe o primeiro cio pós-parto em 30-45 dias. A cobertura ideal deve ocorrer até 83 dias após o parto.');
+            break;
+          default:
+            preview.hide();
+        }
+      }
+
+      // Calendário FullCalendar
+      const calendarEl = document.getElementById('calendar');
+      const calendar = new FullCalendar.Calendar(calendarEl, {
+        initialView: 'dayGridMonth',
+        locale: 'pt-br',
+        headerToolbar: {
+          left: 'prev,next today',
+          center: 'title',
+          right: 'dayGridMonth,timeGridWeek,timeGridDay,listMonth'
+        },
+        buttonText: {
+          today: 'Hoje',
+          month: 'Mês',
+          week: 'Semana',
+          day: 'Dia',
+          list: 'Lista'
+        },
+        events: [
+          <?php foreach ($animais as $animal): ?>
+            <?php if (!empty($animal['PARICAO'])): ?>
+              {
+                title: '🐄 <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - Parto',
+                start: '<?php echo $animal['PARICAO']; ?>',
+                color: '#ef4444',
+                textColor: 'white',
+                extendedProps: {
+                  tipo: 'parto',
+                  animal: '<?php echo h($animal['IDENTIFICADOR_ANI']); ?>'
+                }
+              },
+            <?php endif; ?>
+            <?php if (!empty($animal['CIO_OBSERVADO'])): ?>
+              {
+                title: '💖 <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - Cio',
+                start: '<?php echo $animal['CIO_OBSERVADO']; ?>',
+                color: '#f59e0b',
+                textColor: 'white',
+                extendedProps: {
+                  tipo: 'cio',
+                  animal: '<?php echo h($animal['IDENTIFICADOR_ANI']); ?>'
+                }
+              },
+            <?php endif; ?>
+            <?php if (!empty($animal['COBERTURA'])): ?>
+              {
+                title: '🔰 <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - Cobertura',
+                start: '<?php echo $animal['COBERTURA']; ?>',
+                color: '#eab308',
+                textColor: 'white',
+                extendedProps: {
+                  tipo: 'cobertura',
+                  animal: '<?php echo h($animal['IDENTIFICADOR_ANI']); ?>'
+                }
+              },
+            <?php endif; ?>
+            <?php if (!empty($animal['PALPACAO'])): ?>
+              {
+                title: '🩺 <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - Palpação (<?php echo $animal['DIAGNOSTICO_PALPACAO'] ?? 'N/A'; ?>)',
+                start: '<?php echo $animal['PALPACAO']; ?>',
+                color: '#10b981',
+                textColor: 'white',
+                extendedProps: {
+                  tipo: 'palpacao',
+                  animal: '<?php echo h($animal['IDENTIFICADOR_ANI']); ?>',
+                  diagnostico: '<?php echo $animal['DIAGNOSTICO_PALPACAO'] ?? ''; ?>'
+                }
+              },
+            <?php endif; ?>
+            <?php if (!empty($animal['SECAGEM'])): ?>
+              {
+                title: '⏸️ <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - Secagem',
+                start: '<?php echo $animal['SECAGEM']; ?>',
+                color: '#3b82f6',
+                textColor: 'white',
+                extendedProps: {
+                  tipo: 'secagem',
+                  animal: '<?php echo h($animal['IDENTIFICADOR_ANI']); ?>'
+                }
+              },
+            <?php endif; ?>
+            <?php if (!empty($animal['ABORTO'])): ?>
+              {
+                title: '⚠️ <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - Aborto',
+                start: '<?php echo $animal['ABORTO']; ?>',
+                color: '#dc2626',
+                textColor: 'white',
+                extendedProps: {
+                  tipo: 'aborto',
+                  animal: '<?php echo h($animal['IDENTIFICADOR_ANI']); ?>'
+                }
+              },
+            <?php endif; ?>
+            <?php if (!empty($animal['COBERTURA'])): 
+              $proximoParto = calcularProximoParto($animal['COBERTURA']);
+              if ($proximoParto): ?>
+                {
+                  title: '👶 <?php echo h($animal['IDENTIFICADOR_ANI']); ?> - Parto Previsto',
+                  start: '<?php echo $proximoParto; ?>',
+                  color: '#8b5cf6',
+                  textColor: 'white',
+                  extendedProps: {
+                    tipo: 'parto_previsto',
+                    animal: '<?php echo h($animal['IDENTIFICADOR_ANI']); ?>'
+                  }
+                },
+              <?php endif; ?>
+            <?php endif; ?>
+          <?php endforeach; ?>
+        ],
+        eventClick: function(info) {
+          const evento = info.event;
+          const tipo = evento.extendedProps.tipo;
+          const animal = evento.extendedProps.animal;
+          const data = evento.start.toLocaleDateString('pt-BR');
+          
+          let mensagem = `Animal: ${animal}\n`;
+          mensagem += `Data: ${data}\n`;
+          mensagem += `Evento: ${evento.title}\n`;
+          
+          if (evento.extendedProps.diagnostico) {
+            mensagem += `Diagnóstico: ${evento.extendedProps.diagnostico}\n`;
+          }
+          
+          alert(mensagem);
+        },
+        eventDidMount: function(info) {
+          // Adicionar tooltip aos eventos
+          $(info.el).tooltip({
+            title: info.event.title,
+            placement: 'top',
+            trigger: 'hover'
+          });
+        }
+      });
+
+      calendar.render();
+
+      // Fechar alertas automaticamente
+      setTimeout(function() {
+        $('.alert').alert('close');
+      }, 8000);
+
+      // Clique nos pontos dos animais
+      $('.animal-ponto').on('click', function() {
+        const animalId = $(this).data('animal-id');
+        $('#animalSelect').val(animalId).trigger('change');
+        $('#modalRegistrarEvento').modal('show');
+      });
+    });
+  </script>
+
+</body>
+
+</html>

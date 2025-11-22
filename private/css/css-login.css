@@ -1,0 +1,182 @@
+@charset "utf-8";
+*{
+    padding:0;
+    margin:0;
+    border:0;
+   }
+
+#site{
+    width:100%;
+}
+#header{
+    width:100%;
+    height:110px;
+    background-color:#007bff;
+    display: flex;
+    gap: 90%;
+}
+
+.subheader{
+width:100%;
+height: 180px;
+background-color:#f8f9fa;
+}
+
+#logo{
+    width: 150px;
+    margin-left: 10px; 
+    margin-right: 10px;
+    margin-top: 30px;
+}
+
+#redeSocial{
+    width:50px;
+    float: right;
+    display: flex;
+    margin-top: 13px;
+    
+}
+
+.tamanhologo{
+    width:100%;       
+   
+}
+
+.tamanhoRedes{
+width:100;
+height:28px;
+}
+
+#mae-das-divs{
+ text-align: center;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+
+  margin-top: 25px;
+  align-content: center;
+  
+  }
+  #loginform{
+ border: 1.5px solid #ececec;
+ border-radius: 20px;
+ box-shadow: 2px 2px 2px 1px rgba(0, 0, 0, 0.2);
+ padding: 10px;
+ margin-right: 2%;
+}
+
+  #cadastroform{
+ border: 1.5px solid #ececec;
+ border-radius: 20px;
+ box-shadow: 2px 2px 2px 1px rgba(0, 0, 0, 0.2);
+ padding: 10px;
+}
+
+.tituloform{
+font-size: 22px;
+margin-bottom:10px ;
+font-weight: 500;
+}
+
+.titulo{
+font-size: 50px;
+color: rgb(98, 98, 226);
+text-align: center;
+padding: 10px;
+}
+
+.subtitulo{
+font-size:20px;
+color: rgb(88, 88, 88);
+text-align: center;
+}
+
+#footer{
+    width:100%;
+    text-align: center;
+}
+
+.perguntas{
+ display: flex;
+ justify-content: center;
+ margin-top: 50px;
+ background-color: #f8f9fa;
+ height: 260px;
+}
+
+.creditos{
+    margin-top: 40px;
+    text-align: center;
+    display: flex;
+  justify-content: center;
+  align-content: center;
+  margin-bottom: 40px;
+  justify-content: space-evenly;
+  
+}
+
+#container{
+ display: flex;
+ flex-direction: column;
+ gap: 8px;
+ width:500px;
+ justify-content: center;
+}
+
+.accordion{
+ background-color: #fff;
+ border-radius: 8px;
+ padding: 12px;
+ cursor: pointer;
+ box-shadow: 5px 5px 5px rgba(0, 0, 0, 0.1);
+}
+
+.accordion-header{
+    width: 100%;
+    border: none;
+    background-color: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.accordion-header span {
+width: 100%;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+}
+
+.accordion-body{
+color: #444;
+font-size: 14px;
+padding: 5px 0px;
+opacity:0;
+height: 0;
+overflow: hidden;
+transition: opacity .3s;
+}
+
+.accordion-body.active{
+height: 100%;
+opacity: 1;
+padding: 5px 0px;
+}
+
+.arrow{
+transition: transform .2s linear;
+}
+
+.accordion:has(.active) .arrow{
+ transform: rotate(180deg);
+}
+
+.rodape{
+width:100%;
+height: 42px;
+background-color: #007bff;
+display: flex;
+
+}

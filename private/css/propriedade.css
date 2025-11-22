@@ -1,0 +1,347 @@
+@charset "utf-8";
+*{
+    padding:0;
+    margin:0;
+    border:0;
+   }
+body{
+    height: 100vh;
+}
+#site{
+    width:100%;
+}
+#header{
+    width:100%;
+    height:110px;
+    background-color:#007bff;
+    display: flex;
+    gap: 90%;
+}
+
+.subheader{
+width:100%;
+height: 180px;
+background-color:#f8f9fa;
+}
+
+#logo{
+    width: 20vw;
+    max-width: 150px;
+    margin-left: 10px; 
+    margin-right: 10px;
+    margin-top: 13px;
+}
+
+#redeSocial{
+    width:50px;
+    float: right;
+    display: flex;
+    margin-top: 13px;
+    
+}
+
+.tamanhologo{
+    width:100%;       
+   
+}
+
+.tamanhoRedes{
+width:100;
+height:28px;
+}
+
+#mae-das-divs{
+ text-align: center;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+
+  margin-top: 25px;
+  align-content: center;
+  
+  }
+  #loginform{
+ border: 1.5px solid #ececec;
+ border-radius: 20px;
+ box-shadow: 2px 2px 2px 1px rgba(0, 0, 0, 0.2);
+ padding: 10px;
+ margin-right: 2%;
+}
+
+  #cadastroform{
+ border: 1.5px solid #ececec;
+ border-radius: 20px;
+ box-shadow: 2px 2px 2px 1px rgba(0, 0, 0, 0.2);
+ padding: 10px;
+}
+
+.tituloform{
+font-size: 22px;
+margin-bottom:10px ;
+font-weight: 500;
+}
+
+.titulo{
+font-size: 50px;
+color: rgb(98, 98, 226);
+text-align: center;
+padding: 10px;
+}
+
+.subtitulo{
+font-size:20px;
+color: rgb(88, 88, 88);
+text-align: center;
+}
+
+#footer{
+    width:100%;
+    text-align: center;
+}
+
+.perguntas{
+ display: flex;
+ justify-content: center;
+ margin-top: 50px;
+ background-color: #f8f9fa;
+ height: 260px;
+}
+
+.creditos{
+    margin-top: 40px;
+    text-align: center;
+    display: flex;
+  justify-content: center;
+  align-content: center;
+  margin-bottom: 40px;
+  justify-content: space-evenly;
+  
+}
+
+#container{
+ display: flex;
+ flex-direction: column;
+ gap: 8px;
+ width:500px;
+ justify-content: center;
+}
+
+.accordion{
+ background-color: #fff;
+ border-radius: 8px;
+ padding: 12px;
+ cursor: pointer;
+ box-shadow: 5px 5px 5px rgba(0, 0, 0, 0.1);
+}
+
+.accordion-header{
+    width: 100%;
+    border: none;
+    background-color: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.accordion-header span {
+width: 100%;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+}
+
+.accordion-body{
+color: #444;
+font-size: 14px;
+padding: 5px 0px;
+opacity:0;
+height: 0;
+overflow: hidden;
+transition: opacity .3s;
+}
+
+.accordion-body.active{
+height: 100%;
+opacity: 1;
+padding: 5px 0px;
+}
+
+.arrow{
+transition: transform .2s linear;
+}
+
+.accordion:has(.active) .arrow{
+ transform: rotate(180deg);
+}
+
+.rodape{
+width:100%;
+height: 42px;
+background-color: #007bff;
+display: flex;
+
+}
+
+/*menu começa aq*/
+
+.header{ 
+  background-color:#007bff;
+  padding-inline: 16px; /*representa o padding left e right*/
+}
+
+.nav{
+max-width: 1280px;
+height: 110px;
+margin-inline: auto; /*centraliza horizontalmente dentro do container*/
+display: flex;
+justify-content: space-between;
+align-items: center;
+}
+
+.lista-nav{
+display: flex;
+gap: 32px;
+list-style: none;
+}
+
+.lista-nav a{
+font-size: 18px;
+color: white;
+padding-block: 16px;
+cursor: pointer;
+}
+
+.hero{
+height: calc(100vh - 70px);
+/* função para calcular a altura ideal*/
+}
+
+.hamburguer{
+display: none; /*para esconder o botão no desktop*/
+border:none;
+background: none;
+border-top: 3px solid #fff; 
+cursor: pointer;
+}
+
+.hamburguer::before,
+.hamburguer::after{
+content: " ";
+display: block;
+width:30px;
+height:3px;
+background: #fff;
+margin-top: 5px;
+position: relative;
+transition: 0.3s;
+}
+
+@media(max-width: 750px){
+.hamburguer{
+display: block;
+z-index: 1;
+}
+
+.lista-nav{
+position: fixed;
+top: 0;
+left: 0;
+width: 100vw;
+height: 100vh; /*altura e largura equivalente a 100% da tela de qualquer dispositivo*/
+background: #007bff;
+clip-path: circle(100px at 90% -15%); /*90 no eixo x e -15 no y, para esconder a máscara*/
+transition: 1s ease-out;
+
+flex-direction: column;
+justify-content: space-around;
+align-items: center;
+gap: 0;
+pointer-events: none;
+}
+
+.lista-nav a{
+font-size: 24px;
+opacity: 0;
+}
+
+.lista-nav li:nth-child(1) a{
+transition: 0.5s 0.2s;
+}
+
+.lista-nav li:nth-child(2) a{
+    transition: 0.5s 0.4s
+    }
+
+    .lista-nav li:nth-child(3) a{
+        transition: 0.5s 0.6s
+        }
+
+/*estilos ativos*/
+.nav.active .lista-nav{
+clip-path: circle(1500px at 90% -15%);
+pointer-events: all;
+}
+
+.nav.active .lista-nav a{
+opacity: 1;
+}
+
+.nav.active .hamburguer{
+position: fixed;
+top: 26px;
+right: 16px;
+border-top-color: transparent;
+}
+
+.nav.active .hamburguer::before{
+transform: rotate(135deg); /*rotaciona em 135graus*/
+}
+
+.nav.active .hamburguer::after{
+    transform: rotate(-135deg); /*rotaciona em -135 graus*/
+    top: -7px;
+    }
+
+}
+/* gerenciamento propriedade*/
+.tituloPropriedade{
+    margin-top: 30px;
+    font-size: 40px;
+    color: rgb(26, 144, 255);
+    text-align: center;
+}
+
+.propriedade{
+width:800px;
+border: solid 1.5px rgb(176,196,222);
+border-radius: 15px;
+margin-top: 45px;
+margin-left: auto;
+margin-right: auto;
+padding-top: 35px;
+padding-bottom: 25px;
+padding-left: 25px;
+padding-right: 15PX;
+}
+
+.dadoPropriedade{
+font-size: 20px;
+}
+
+.botaoPropriedade{
+margin-top: 35px;
+text-align: right;
+}
+
+.btn-outline-primary{
+border-color: #B59410;
+color: #B59410;
+}
+
+.btn-outline-primary:hover{
+background-color: #B59410;
+border-color: #B59410;
+color:white;
+}
